@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>來個即時對話框吧</title>
+  <link rel="stylesheet" href="style.css" />
+  <style>
+    /* ── 頁面佈局 ── */
+    body {
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      min-height: 100dvh;
+      padding: 3rem 2rem;
+    }
+
+    /* ── 等待狀態 ── */
+    .waiting {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1.2rem;
+      animation: fadeUp 0.8s var(--ease-out) both;
+    }
+
+    .waiting-ring {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      border-top-color: var(--accent);
+      animation: spin 2s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .waiting-text {
+      font-size: 0.68rem;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+    }
+
+    /* ── 訊息容器 ── */
+    .message-wrap {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 2rem;
+      max-width: 400px;
+      width: 100%;
+    }
+
+    .message-wrap.visible {
+      display: flex;
+      animation: fadeUp 0.8s var(--ease-out) both;
+    }
+
+    /* ── 頂部標籤 ── */
+    .from-label {
+      font-size: 0.62rem;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+    }
+
+    /* ── 主要文字 ── */
+    .message-text {
+      font-family: var(--font-display);
+      font-size: clamp(1.5rem, 7vw, 2.4rem);
+      font-weight: 400;
+      font-style: italic;
+      line-height: 1.55;
+      color: var(--text-main);
+      letter-spacing: 0.01em;
+      min-height: 2.4em;        /* 避免游標單獨出現時佈局跳動 */
+      word-break: break-all;
+    }
+
+    /* ── 打字游標（即時輸入時顯示） ── */
+    .message-text .cursor {
+      display: inline-block;
+    }
+
+    /* ── 封存標籤 ── */
+    .sealed-label {
+      display: none;
+      font-size: 0.6rem;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+      border-top: 1px solid var(--border);
+      padding-top: 1.2rem;
+      width: 100%;
+      text-align: center;
+    }
+
+    .sealed-label.visible {
+      display: block;
+      animation: fadeUp 0.6s var(--ease-out) both;
+    }
+
+    /* ── 裝飾線 ── */
+    .deco-line {
+      width: 1px;
+      height: 40px;
+      background: linear-gradient(to bottom, transparent, var(--border));
+    }
+
+    /* ── 連線狀態 ── */
+    .status-dot {
+      position: fixed;
+      top: 1.2rem;
+      right: 1.5rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.6rem;
+      letter-spacing: 0.12em;
+      color: var(--text-dim);
+    }
+
+    .dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--text-dim);
+      transition: background 0.5s;
+    }
+
+    .dot.live {
+      background: #5a8a6a;
+      animation: livePulse 2s ease-in-out infinite;
+    }
+
+    @keyframes livePulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%       { opacity: 0.5; transform: scale(0.7); }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 連線狀態 -->
+  <div class="status-dot">
+    <div class="dot" id="dot"></div>
+    <span id="statusText">連線中</span>
+  </div>
+
+  <!-- 等待畫面 -->
+  <div class="waiting" id="waiting">
+    <div class="waiting-ring"></div>
+    <p class="waiting-text">等待他寫給你</p>
+  </div>
+
+  <!-- 訊息顯示 -->
+  <div class="message-wrap" id="messageWrap">
+    <p class="from-label">2026年母親節 他曾對你說</p>
+    <div class="deco-line"></div>
+    <p class="message-text" id="messageText">
+      <span id="msgSpan"></span><span class="cursor" id="cursor"></span>
+    </p>
+  </div>
+
+  <!-- Firebase SDK -->
+  <script type="module">
+    import { initializeApp }             from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
+    import { getDatabase, ref, onValue } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js';
+    import { firebaseConfig }            from './firebase-config.js';
+
+    // ── 初始化 ────────────────────────────────
+    const app      = initializeApp(firebaseConfig);
+    const dbRef    = ref(getDatabase(app), 'dadPage');
+
+    // ── DOM ───────────────────────────────────
+    const waiting      = document.getElementById('waiting');
+    const messageWrap  = document.getElementById('messageWrap');
+    const msgSpan      = document.getElementById('msgSpan');
+    const cursor       = document.getElementById('cursor');
+    const sealedLabel  = document.getElementById('sealedLabel');
+    const dot          = document.getElementById('dot');
+    const statusText   = document.getElementById('statusText');
+
+    // ── 即時監聽 ──────────────────────────────
+    onValue(dbRef, snapshot => {
+      dot.className = 'dot live';
+      statusText.textContent = '即時';
+
+      const data = snapshot.val();
+
+      // 無資料 or 空訊息：顯示等待
+      if (!data || !data.message) {
+        waiting.style.display = 'flex';
+        messageWrap.classList.remove('visible');
+        return;
+      }
+
+      // 有內容：切換到訊息畫面
+      waiting.style.display = 'none';
+      messageWrap.classList.add('visible');
+
+      msgSpan.textContent = data.message;
+
+      // 鎖定狀態
+      if (data.locked) {
+        cursor.style.display = 'none';             // 隱藏游標
+        sealedLabel.classList.add('visible');       // 顯示封存標籤
+      } else {
+        cursor.style.display = 'inline-block';     // 顯示游標（打字中）
+        sealedLabel.classList.remove('visible');
+      }
+    });
+  </script>
+
+</body>
+</html>
